@@ -1,0 +1,14 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "compass.web",
+  "title": "Web Compass",
+  "version": "0.3.0",
+  "description": "Choose how agents search, read, explore and research. Manage provider keys, task preferences and guidance.",
+  "icon": "search",
+  "requires": [
+    "pi.harness",
+    "pi.secrets",
+    "pi.providers",
+    "pi.sessions"
+  ]
+}
