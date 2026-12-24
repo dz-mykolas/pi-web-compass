@@ -69,7 +69,7 @@ export const WorkspaceInfo = obj({
 });
 export type Info = Static<typeof Info>;
 export const Hit = obj({ title: str(), url: opt(str()), text: str(), image: opt(str()) });
-export const Answer = obj({ provider: Key, report: opt(str()), results: arr(Hit) });
+export const Answer = obj({ provider: Key, report: opt(str()), error: opt(str()), results: arr(Hit) });
 export type Answer = Static<typeof Answer>;
 const input = { provider: opt(oneOf("auto", ...keys)), limit: opt(int({ min: 1, max: 10 })) };
 export const Query = obj({ ...input, query: str({ min: 1, max: 400 }) });

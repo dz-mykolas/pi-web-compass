@@ -15,6 +15,17 @@ function session(overrides: Settings["overrides"] = {}): Info {
   };
 }
 const url = "https://example.org/";
+it("keeps research guidance general and only suggests verification when page reading is available", () => {
+  const info = session();
+  info.config.note = "Prefer local sources.";
+  const instructions = guidance(info);
+  assert.match(instructions, /simple lookup.*primary source/);
+  assert.match(instructions, /exceptions.*direct evidence.*uncertain/);
+  assert.doesNotMatch(instructions, /seller terms|mandatory fees|runtime compatibility|versioned documentation/i);
+  assert.ok(instructions.endsWith(info.config.note));
+  assert.doesNotMatch(guidance(session({ fetch: "off" })), /simple lookup|direct evidence/);
+});
+
 it("groups all twelve actions once and resolves overrides before group defaults", () => {
   const info = session({ news: "tavily", fetch: "exa" });
   assert.deepEqual(

@@ -49,7 +49,10 @@ it("CLI keeps its own preferences and routes a Qwen agent to the Pi Codex login"
     globalThis.fetch = async (url, init) => {
       paths.push(String(url));
       if (init?.method === "GET") return Response.json({ models: [{ slug: "demo", priority: 1 }] });
-      assert.equal(JSON.parse(String(init?.body)).model, "demo");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, "demo");
+      if (body.commands.search_query[0].q === "blocked")
+        return Response.json({ output: "URL https://example.org is not accessible via this tool." });
       return Response.json({ output: "Search result", results: [] });
     };
     extension(pi, dir);
@@ -64,10 +67,15 @@ it("CLI keeps its own preferences and routes a Qwen agent to the Pi Codex login"
     await events.get("before_agent_start")(event, ctx);
     assert.ok(event.systemPromptOptions.selectedTools.includes("read"));
     assert.ok(!event.systemPromptOptions.selectedTools.includes("web_research"));
+    assert.match(JSON.stringify(event.systemPromptOptions.sections), /direct evidence/);
     const result = await tools.get("web_search").execute("one", { query: "example" }, undefined, null, ctx);
     assert.equal(result.details.report, "Search result");
     assert.equal(paths.length, 2);
     assert.ok(paths[1].endsWith("/alpha/search"));
+    const failed = await tools.get("web_search").execute("two", { query: "blocked" }, undefined, null, ctx);
+    assert.match(failed.details.error, /could not access/);
+    assert.deepEqual(failed.details.results, []);
+    assert.match(failed.content[0].text, /could not access/);
   } finally {
     globalThis.fetch = original;
     await rm(dir, { recursive: true, force: true });

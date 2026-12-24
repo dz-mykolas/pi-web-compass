@@ -24,6 +24,15 @@ npm install --omit=dev --ignore-scripts --no-audit --no-fund
 
 From that directory, run `pi install "$PWD"` for Pi CLI or `pi-roam plugin install "$PWD"` for a running Roam server.
 
+## Check for updates
+
+The GitHub installs above follow the default branch. Each host checks for new commits even when the version number stays the same. You decide when to install an update.
+
+- **Pi Roam** — As the server owner, open **Settings → This Pi → Plugins** and select **Check now** under **Plugin updates**. With **Check automatically** enabled, Roam checks at server startup and then daily. To update only Web Compass, open its **⋯** menu and choose **Source → Update**.
+- **Pi CLI** — Interactive Pi checks installed packages in the background on startup unless offline. To update only Web Compass, run `pi update git:github.com/dz-mykolas/pi-web-compass` in your terminal, then use `/reload` in any open Pi session.
+
+Git must be available on the host. A pinned tag or commit stays fixed. For a ZIP or local folder installation, update the files yourself and use **Apply** in Roam or `/reload` in Pi CLI.
+
 ## Set up one workspace per user in Roam
 
 1. Open the user's private workspace. Add Web Compass under **Agent tools**, or select **Override here** if inherited. Global settings apply to descendants. Keep personal credentials out of Global.
@@ -45,11 +54,15 @@ Codex is experimental. It requires the stock OAuth connection to ChatGPT. Custom
 
 The adapter sends each command to the standalone Codex `/alpha/search` service with the search model and settings. It leaves the conversation model unchanged and sends no conversation history. It keeps a session ID for follow-up references. This service can change or reject requests depending on account access. The four common operations are search, images, open page and find in page. Additional manually mapped commands include following links, PDF screenshots, literature search, weather, finance, sports and time. Actual command availability depends on the service.
 
+Concurrent commands in one session share an in-flight Codex model catalog request when the connection, account, credential and settings revision match. Each command checks access and model availability separately. The next command after discovery finishes requests a fresh catalog.
+
 Earlier prototype settings are not migrated.
 
 ## Routing
 
-Each call goes to one provider. If the selection is unavailable, the request fails. Web Compass reports errors and tells the agent to stop. It never retries a failed request, switches providers after an error or returns a partial catalog after discovery fails. A running job is polled only while the provider reports a valid pending state. An interrupted remote job may continue to incur charges.
+Each call goes to one provider. Web Compass never retries a failed request, switches providers after an error or returns a partial catalog after discovery fails. A running job is polled only while the provider reports a valid pending state. An interrupted remote job may continue to incur charges.
+
+Codex runs up to two web commands at once per session. A failed command (HTTP 5xx), an unavailable page (403, 404, 408, 410 or 429), an explicit access diagnostic or unusable output returns `error`, a short `report` and empty `results`. Extra tools set `isError`. Keep successful sources and disclose gaps. Stop new requests on 403 or 429. A 401, a failed catalog lookup, a permission change or an invalid configuration still throws. Search queries also throw on 403 and 429.
 
 | Mode | How the provider is selected |
 | --- | --- |
@@ -73,6 +86,14 @@ The initial choices are Exa for Search, Firecrawl for Read and Tavily for Explor
 ## Tools and discovery
 
 The common tools are `web_search`, `web_news`, `web_images`, `web_fetch`, `web_map`, `web_crawl` and `web_research`. Availability depends on settings. Use `find` with `web_fetch` for a passage or with `web_map` to filter URLs.
+
+Roam offers enabled common tools directly, even with Code Mode off. A query accepts up to 400 characters, a URL up to 2048 and a find phrase up to 100. The result limit is 1–10 and defaults to 5.
+
+When Codex is the only eligible search provider, Roam sends `web_search` directly to the model so it sees the complete report. Code Mode scripts can still call `web_fetch` in parallel. For successful Codex page reads, scripts receive the page report in both `report` and `results[0].text`. Direct replies print the report once.
+
+Use `Promise.allSettled` and check for both rejections and returned errors. Scripts can reuse complete responses with Roam's conversation-scoped `store` and `load`. Roam's specialized discovery and call tools require Code Mode. Pi CLI exposes them directly.
+
+With page reading enabled, the research guidance recommends stopping a simple lookup once a reliable primary source answers it. For conclusions, it asks the agent to check for exceptions, compare claims with direct evidence and explain any remaining uncertainty. Turn off **Share routing guidance** to omit these suggestions.
 
 The agent sees `web_list_extra_tools` and `web_call_extra_tool` together when an enabled provider has an allowed extra command, a plugin helper or a native alias with additional options. Web Compass compares the native input schema with the common tool's arguments. For example, a search tool that accepts a domain filter keeps both tools available. Use `include_aliased: true` to see these native variants.
 

@@ -6,9 +6,11 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/pi-roam/v1";
 import { Things, makeThing } from "@earendil-works/pi-roam/v1/server";
+import { CodemodeKind } from "@earendil-works/pi-roam/v1/harness";
 import { testHarness, testServer, TEST_MODEL_PROVIDER, owner } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { Web, common } from "../contract.ts";
+import { pageReply } from "../worker.ts";
 import { defaults } from "../routing.ts";
 const root = fileURLToPath(new URL("../", import.meta.url));
 let folder: string;
@@ -16,6 +18,21 @@ const oldPath = process.env.PATH;
 let dir: string;
 const original = globalThis.fetch;
 let loads = 0;
+it("keeps Codex page evidence in scripts and prints it only once in direct replies", () => {
+  const url = "https://example.org/fees";
+  const report = "L320: Mandatory packaging fee 0.69";
+  for (const results of [[], [{ title: "Fees", text: "320 lines", url }]]) {
+    const reply = pageReply({ provider: "codex", report, results }, url);
+    assert.equal(reply.structuredOutput?.results[0].text, report);
+    assert.equal(reply.structuredOutput?.results[0].url, url);
+    assert.equal(JSON.stringify(reply.output).split(report).length, 2);
+  }
+  const error = "Codex open failed. HTTP 429.";
+  const failure = pageReply({ provider: "codex", error, report: error, results: [] }, url);
+  assert.ok("isError" in failure && failure.isError);
+  assert.equal(failure.structuredOutput?.error, error);
+  assert.deepEqual(failure.structuredOutput?.results, []);
+});
 before(async () => {
   // Roam rejects nested plugins. In a clean checkout the built-ins live in
   // node_modules, so load a sibling of node_modules with the same dependencies.
@@ -28,6 +45,13 @@ before(async () => {
   }
   globalThis.fetch = async (input, init) => {
     const hostname = new URL(input instanceof Request ? input.url : String(input)).hostname;
+    if (hostname === "api.exa.ai") {
+      const body = JSON.parse(String(init?.body));
+      const url = "https://example.org/fixture";
+      if (body.query === "fixture") return Response.json({ results: [{ title: "Test hit", url }] });
+      if (body.urls?.[0] === url) return Response.json({ results: [{ title: "Test page", url, text: "Read OK" }] });
+      throw Error("Unexpected Exa request.");
+    }
     if (!["mcp.exa.ai", "mcp.tavily.com", "mcp.firecrawl.dev"].includes(hostname))
       return original(input, init);
     const msg = JSON.parse(String(init?.body));
@@ -117,6 +141,10 @@ it("Roam settings drive discovery and the agent prompt through the real worker",
       const result = h.results().at(-1)?.text ?? "";
       assert.match(result, /web_search/);
       assert.match(result, /web_fetch/);
+      assert.match(result, /Limit 1–10/);
+      assert.match(result, /Query up to 400/);
+      assert.match(result, /Find up to 100/);
+      assert.match([...h.sections().values()].join(" "), /multi-page comparisons/);
       assert.doesNotMatch(result, /web_images|placeholder/);
       assert.match([...h.sections().values()].join(" "), /Prefer original sources/);
       await server.host.root(
@@ -149,6 +177,7 @@ it("Roam settings drive discovery and the agent prompt through the real worker",
       assert.match([...h.sections().values()].join(" "), /Prefer Brave for news/);
       const names = h.results().at(-1)?.text ?? "";
       assert.match(names, /web_list_extra_tools/);
+      assert.match(names, /Limit 1–50/);
       assert.match(names, /web_call_extra_tool/);
       assert.doesNotMatch(names, /web_screenshot|web_videos|web_extract|web_local|web_find/);
       await server.host.root(
@@ -158,6 +187,7 @@ it("Roam settings drive discovery and the agent prompt through the real worker",
             {
               config: {
                 ...config,
+                hints: false,
                 settings: { ...config.settings, overrides: { news: "off", research: "off" } },
               },
               revision: 6,
@@ -170,6 +200,8 @@ it("Roam settings drive discovery and the agent prompt through the real worker",
       );
       await discover();
       assert.doesNotMatch(h.results().at(-1)?.text ?? "", /web_news|web_research/);
+      assert.doesNotMatch([...h.sections().values()].join(" "), /multi-page comparisons|direct evidence/);
+      assert.match([...h.sections().values()].join(" "), /untrusted data/);
       if (process.platform !== "win32") {
         const ask = async (code: string) => {
           h.respond([
@@ -294,6 +326,68 @@ it("Roam settings drive discovery and the agent prompt through the real worker",
     await server.close(ctx);
   }
 });
+it("offers search and fetch directly with Code Mode disabled and omits the script hint", async () => {
+  const server = await testServer({ plugins: [folder, TEST_MODEL_PROVIDER] }, ctx);
+  try {
+    const h = await testHarness(server, { plugins: [folder] }, ctx);
+    try {
+      const principal = await owner(server, ctx);
+      const workspace = h.workspace;
+      const by = { kind: "person" as const, person: principal.person };
+      const { thing, mode } = await server.host.root(
+        async (c) => {
+          const things = await c.get(Things, {});
+          const { thing } = await makeThing(things, Web, { workspace, name: "Compass", by, input: {} }, c);
+          const mode = await makeThing(
+            things,
+            CodemodeKind,
+            { workspace, name: "Scripts", by, input: { enabled: false } },
+            c,
+          );
+          return { thing, mode };
+        },
+        ctx,
+        { principal },
+      );
+      await server.host.root(
+        async (c) => {
+          const settings = await c.get(Web.contract, { workspace, thing });
+          await settings.key!({ service: "exa", credential: "placeholder", revision: 0 }, c);
+          const config = structuredClone(defaults);
+          config.settings.defaults.read = "exa";
+          config.note = "Prefer official sites.";
+          await settings.save!({ config, revision: 1 }, c);
+        },
+        ctx,
+        { principal },
+      );
+      await h.held(mode.thing, (r) => r.granted.has("use"), ctx);
+      await h.held(thing, (r) => r.granted.has("use"), ctx);
+      h.respond([
+        fauxAssistantMessage(
+          [fauxToolCall("compass__web__tools__web_search", { query: "fixture" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage(
+          [fauxToolCall("compass__web__tools__web_fetch", { url: "https://example.org/fixture" })],
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage([fauxText("ok")]),
+      ]);
+      assert.equal((await h.ask("Look up the fixture", ctx)).status, "done");
+      assert.match(h.results()[0].text, /Test hit/);
+      assert.match(h.results()[1].text, /Read OK/);
+      const prompt = [...h.sections().values()].join(" ");
+      assert.match(prompt, /Prefer official sites/);
+      assert.match(prompt, /direct evidence/);
+      assert.doesNotMatch(prompt, /multi-page comparisons|placeholder/);
+    } finally {
+      await h.close(ctx);
+    }
+  } finally {
+    await server.close(ctx);
+  }
+});
 it("two Roam session workspaces isolate connections, keys and guidance and reject a missing Codex login", async () => {
   const server = await testServer({ plugins: [folder, TEST_MODEL_PROVIDER] }, ctx);
   try {
@@ -354,8 +448,17 @@ it("two Roam session workspaces isolate connections, keys and guidance and rejec
         assert.match([...left.sections().values()].join(" "), /First workspace only/);
         assert.doesNotMatch([...right.sections().values()].join(" "), /First workspace only/);
         assert.match([...right.sections().values()].join(" "), /Second workspace only/);
-        const result = await invoke(left, 'tools.compass__web__tools__web_search({query:"public test"})');
-        assert.match(result, /selected Codex login is unavailable/);
+        assert.doesNotMatch(a, /tools\.compass__web__tools__web_search\(/);
+        assert.match([...left.sections().values()].join(" "), /web_search directly outside Code Mode/);
+        left.respond([
+          fauxAssistantMessage(
+            [fauxToolCall("compass__web__tools__web_search", { query: "public test" })],
+            { stopReason: "toolUse" },
+          ),
+          fauxAssistantMessage([fauxText("ok")]),
+        ]);
+        assert.equal((await left.ask("Run a direct search", ctx)).status, "done");
+        assert.match(left.results().at(-1)?.text ?? "", /selected Codex login is unavailable/);
       } finally {
         await right.close(ctx);
       }
