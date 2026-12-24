@@ -5,12 +5,12 @@ import { publicUrl } from "./services.ts";
 import { extraCommands } from "./shared.ts";
 
 const base = "https://chatgpt.com/backend-api/codex";
-export type Login = { token: string; baseUrl: string; models: readonly string[]; check?: () => void };
+export type Login = { token: string; baseUrl: string; models: readonly string[]; chatModel?: string; check?: () => void };
 export type SignIn = (connection: string) => Promise<Login>;
 type Row = Record<string, unknown>;
 const object = (o: unknown): o is Row => !!o && typeof o === "object" && !Array.isArray(o);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
-export function pickModel(catalog: unknown, pin: string) {
+export function pickModel(catalog: unknown, pin: string, chatModel?: string) {
   if (!object(catalog) || !Array.isArray(catalog.models)) throw Error("Invalid Codex model catalog.");
   const rows = catalog.models.filter(
     (m): m is Row =>
@@ -20,9 +20,11 @@ export function pickModel(catalog: unknown, pin: string) {
       (!m.visibility || m.visibility === "list") &&
       m.disabled !== true,
   );
-  if (pin) {
-    if (!rows.some((m) => m.slug === pin)) throw Error("Pinned Codex model " + pin + " is unavailable.");
-    return pin;
+  const selected = pin || chatModel;
+  if (selected) {
+    if (!rows.some((m) => m.slug === selected))
+      throw Error((pin ? "Pinned" : "Current chat's") + " Codex model " + selected + " is unavailable. Choose a search model.");
+    return selected;
   }
   const flagged = rows.filter((m) => m.is_default === true);
   if (flagged.length > 1) throw Error("Multiple Codex defaults. Pin a search model.");
@@ -273,7 +275,7 @@ export function sessionSearch(transport: typeof fetch = fetch) {
     const rows = await catalog(scope, auth.token, signal, (shared) =>
       json("/models?client_version=1.0.0", shared),
     );
-    const model = pickModel(rows, cfg.model);
+    const model = pickModel(rows, cfg.model, auth.chatModel);
     if (!auth.models.includes(model))
       throw Error("Codex model " + model + " is unavailable in this session. Check the provider catalog.");
     const key = JSON.stringify([cfg.connection, h["chatgpt-account-id"], model, cfg.mode, s.revision]);

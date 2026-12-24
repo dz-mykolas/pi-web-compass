@@ -25,10 +25,11 @@ it("CLI keeps its own preferences and routes a Qwen agent to the Pi Codex login"
     ".test";
   const ctx = {
     hasUI: true,
-    model: { provider: "qwen" },
+    model: { provider: "qwen", id: "other" },
     ui: { select: async (_: string, items: string[]) => items[sequence.shift()!] },
     modelRegistry: {
       getAvailable: () => [
+        { provider: "openai-codex", id: "other", api: "openai-codex-responses", baseUrl: "https://chatgpt.com/backend-api" },
         {
           provider: "openai-codex",
           id: "demo",
@@ -48,9 +49,9 @@ it("CLI keeps its own preferences and routes a Qwen agent to the Pi Codex login"
     const paths: string[] = [];
     globalThis.fetch = async (url, init) => {
       paths.push(String(url));
-      if (init?.method === "GET") return Response.json({ models: [{ slug: "demo", priority: 1 }] });
+      if (init?.method === "GET") return Response.json({ models: [{ slug: "demo", priority: 1 }, { slug: "other", priority: 2 }] });
       const body = JSON.parse(String(init?.body));
-      assert.equal(body.model, "demo");
+      assert.equal(body.model, body.commands.search_query[0].q === "follow" ? "other" : "demo");
       if (body.commands.search_query[0].q === "blocked")
         return Response.json({ output: "URL https://example.org is not accessible via this tool." });
       return Response.json({ output: "Search result", results: [] });
@@ -72,6 +73,10 @@ it("CLI keeps its own preferences and routes a Qwen agent to the Pi Codex login"
     assert.equal(result.details.report, "Search result");
     assert.equal(paths.length, 2);
     assert.ok(paths[1].endsWith("/alpha/search"));
+    ctx.model.provider = "openai-codex";
+    const followed = await tools.get("web_search").execute("same", { query: "follow" }, undefined, null, ctx);
+    assert.equal(followed.details.report, "Search result");
+    ctx.model.provider = "qwen";
     const failed = await tools.get("web_search").execute("two", { query: "blocked" }, undefined, null, ctx);
     assert.match(failed.details.error, /could not access/);
     assert.deepEqual(failed.details.results, []);

@@ -1,7 +1,7 @@
 import { ModelProvider, builtInKindOf } from "@earendil-works/pi-roam/v1/providers";
 import { sessionSearch, type SignIn } from "./codex.ts";
 import { type Context, agentTool, defineFacet, withTicks, forbidden } from "@earendil-works/pi-roam/v1";
-import { chord, section } from "@earendil-works/pi-roam/v1/worker";
+import { chord, section, type ToolExecutionApi } from "@earendil-works/pi-roam/v1/worker";
 import {
   againWhen,
   answered,
@@ -67,9 +67,13 @@ export default defineFacet((_host, self) => {
       return now;
     };
     const state = use.info.value;
+    type Caller = Pick<ToolExecutionApi, "agent">;
     const login =
-      (c: Context): SignIn =>
+      (c: Context, api: Caller): SignIn =>
       async (connection) => {
+        // Roam identifies each model provider by its workspace thing ID.
+        const model = state.config.codex.model ? undefined : (await api.agent(c)).model;
+        const chatModel = model && accounts.some((a) => a.thing === model.provider) ? model.modelId : undefined;
         const account = accounts.find((a) => a.thing === connection);
         if (!account || account.ref.state.value.kind !== "live" || !account.ref.authorize)
           throw Error("The selected Codex login is unavailable in this session.");
@@ -93,16 +97,17 @@ export default defineFacet((_host, self) => {
           token: auth.apiKey,
           baseUrl: auth.baseUrl ?? "https://chatgpt.com/backend-api",
           models,
+          chatModel,
           check,
         };
       };
     const signal = (c: Context) => c.abortSignal ?? new AbortController().signal;
-    const run = (r: Request, c: Context) => {
+    const run = (r: Request, c: Context, api: Caller) => {
       const now = allowed(),
         s = now.info.value;
       const task = r.task === "fetch" && r.find !== undefined ? "find" : r.task;
       const k = route(s, task, r.provider);
-      if (k === "codex") return codex.request(s, r, login(c), signal(c));
+      if (k === "codex") return codex.request(s, r, login(c, api), signal(c));
       return now.request({ ...r, provider: k }, c);
     };
     const showExtras = state.extras !== "empty";
@@ -166,8 +171,8 @@ export default defineFacet((_host, self) => {
           defineTool({
             ...options,
             parameters: Page,
-            execute: ({ url, ...rest }, _api, ctx) =>
-              chord(async (c) => reply(await run({ task, value: url, ...rest }, c)), ctx),
+            execute: ({ url, ...rest }, api, ctx) =>
+              chord(async (c) => reply(await run({ task, value: url, ...rest }, c, api)), ctx),
           }),
         );
       else if (task === "fetch" || task === "map")
@@ -175,8 +180,8 @@ export default defineFacet((_host, self) => {
           defineTool({
             ...options,
             parameters: Address,
-            execute: ({ url, ...rest }, _api, ctx) =>
-              chord(async (c) => pageReply(await run({ task, value: url, ...rest }, c), url), ctx),
+            execute: ({ url, ...rest }, api, ctx) =>
+              chord(async (c) => pageReply(await run({ task, value: url, ...rest }, c, api), url), ctx),
           }),
         );
       else
@@ -184,9 +189,9 @@ export default defineFacet((_host, self) => {
           defineTool({
             ...options,
             parameters: Query,
-            execute: ({ query, ...rest }, _api, ctx) =>
+            execute: ({ query, ...rest }, api, ctx) =>
               chord(
-                async (c) => reply(await run({ task, value: query, ...rest } satisfies Request, c)),
+                async (c) => reply(await run({ task, value: query, ...rest } satisfies Request, c, api)),
                 ctx,
               ),
           }),
@@ -211,12 +216,12 @@ export default defineFacet((_host, self) => {
           parameters: CallExtra,
           structuredOutputSchema: ExtraResult,
           replay: "unsafe",
-          execute: (args, _api, ctx) =>
+          execute: (args, api, ctx) =>
             chord(
               async (c) =>
                 reply(
                   args.provider === "codex"
-                    ? await codex.extra(allowed().info.value, args, login(c), signal(c))
+                    ? await codex.extra(allowed().info.value, args, login(c, api), signal(c))
                     : await allowed().callExtra(
                         {
                           provider: args.provider,

@@ -32,9 +32,30 @@ it("selects visible Codex defaults and never silently replaces a pinned model", 
   assert.equal(pickModel({ models }, ""), "default");
   assert.equal(pickModel({ models: [...models, { slug: "flag", is_default: true }] }, ""), "flag");
   assert.equal(pickModel({ models }, "small"), "small");
+  assert.equal(pickModel({ models }, "", "small"), "small");
+  assert.equal(pickModel({ models }, "default", "small"), "default");
+  assert.throws(() => pickModel({ models }, "", "hidden"), /Current chat/);
   assert.throws(() => pickModel({ models }, "missing"), /Pinned/);
   assert.throws(() => pickModel({ models }, "hidden"), /Pinned/);
   assert.throws(() => pickModel({ models: [{ slug: "random" }] }, ""), /unique/);
+});
+it("follows the calling model per command, including extras, and keeps a pin authoritative", async () => {
+  const sent: {model: string; id: string}[] = [];
+  const s = state();
+  const client = sessionSearch(async (_, init) => {
+    if (init?.method === "GET") return Response.json({ models });
+    sent.push(JSON.parse(String(init?.body)));
+    return Response.json({ output: "ok", results: [] });
+  });
+  const codexChat = async () => ({ ...account, chatModel: "small" });
+  await client.request(s, request, codexChat, signal);
+  await client.extra(s, { provider: "codex", tool: "click", arguments: { ref_id: "turn0search0", id: 2 } }, codexChat, signal);
+  await client.request(s, request, login, signal);
+  s.config.codex.model = "default";
+  await client.request(s, request, codexChat, signal);
+  assert.deepEqual(sent.map((r) => r.model), ["small", "small", "default", "default"]);
+  assert.equal(sent[0].id, sent[1].id);
+  assert.notEqual(sent[1].id, sent[2].id);
 });
 it("direct search, open, find, image and extra requests use one session without a model turn", async () => {
   const s = state(),

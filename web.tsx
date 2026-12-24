@@ -309,7 +309,7 @@ function Settings({ workspace, held, readOnly }: Props) {
             "Search model",
             c.codex.model,
             [
-              ["", "Automatic · Codex default"],
+              ["", "Automatic"],
               ...(c.codex.model && !account.models.some((m) => m.model === c.codex.model)
                 ? [[c.codex.model, c.codex.model + " · unavailable"] as [string, string]]
                 : []),
@@ -318,6 +318,9 @@ function Settings({ workspace, held, readOnly }: Props) {
             (model) => void change({ codex: { ...c.codex, model } }),
           )
         : accessPicker("Search model", "", [["", modelPrompt()]])}
+      {account && !c.codex.model && (
+        <p className={s.modeHelp}>Matches your Codex chat model. Other chats use the Codex default.</p>
+      )}
       {accessPicker(
         "Search mode",
         c.codex.mode,

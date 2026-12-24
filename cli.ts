@@ -66,7 +66,8 @@ const login =
     if (!result?.auth.apiKey) throw Error("Missing Pi Codex authorization.");
     const url = result.auth.baseUrl ?? models[0].baseUrl;
     checkOrigin(url);
-    return { token: result.auth.apiKey, baseUrl: url, models: models.map((m) => m.id) };
+    const chatModel = ctx.model?.provider === "openai-codex" ? ctx.model.id : undefined;
+    return { token: result.auth.apiKey, baseUrl: url, models: models.map((m) => m.id), chatModel };
   };
 function codexModels(ctx: ExtensionContext) {
   return ctx.modelRegistry
@@ -329,7 +330,7 @@ export function extension(pi: ExtensionAPI, dir: string) {
           } else if (i === subs.length + 2) {
             const models = codexModels(ctx);
             const j = await choose("Codex search model", [
-              "Automatic · Codex default",
+              "Automatic · Match Codex chat, otherwise use Codex default",
               ...models.map((m) => m.id),
             ]);
             if (j >= 0) changeCodex({ model: j === 0 ? "" : models[j - 1].id });
